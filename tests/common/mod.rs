@@ -117,12 +117,10 @@ pub fn mock_series(server: &MockServer, query: &str, year: Option<&str>, id: u32
                 when.method(GET)
                     .path("/search/tv")
                     .query_param("query", query)
-                    .matches(|req| {
-                        req.query_params.as_ref().is_none_or(|params| {
-                            !params
-                                .iter()
-                                .any(|(key, _)| key.as_str() == "first_air_date_year")
-                        })
+                    .is_true(|req| {
+                        !req.query_params()
+                            .iter()
+                            .any(|(key, _)| key == "first_air_date_year")
                     });
                 then.status(200).json_body(results);
             });

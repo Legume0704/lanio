@@ -1,19 +1,19 @@
 [package]
 name = "lanio"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 
 [dependencies]
 # HTTP Server
-axum = "0.7"
-tower-http = { version = "0.5", features = ["cors", "fs", "trace"] }
+axum = "0.8"
+tower-http = { version = "0.7", features = ["cors", "fs", "trace"] }
 
 # Async Runtime
 tokio = { version = "1.35", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 
 # HTTP Client
-reqwest = { version = "0.11", features = ["json"] }
+reqwest = { version = "0.13", features = ["json", "query"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -26,23 +26,23 @@ lazy_static = "1.4"
 # File Operations
 walkdir = "2.4"
 mime_guess = "2.0"
-notify = "6.1"
+notify = "9.0"
 
 # Caching & State
-dashmap = "5.5"
+dashmap = "6.2"
 moka = { version = "0.12", features = ["future"] }
 
 # Hashing
-sha2 = "0.10"
+sha2 = "0.11"
 
 # Templating
-askama = "0.15"
+askama = "0.16"
 
 # Utilities
-base64 = "0.21"
+base64 = "0.23"
 urlencoding = "2.1"
 anyhow = "1.0"
-thiserror = "1.0"
+thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 envy = "0.4"
@@ -50,7 +50,7 @@ cron = "0.17"
 chrono = "0.4"
 
 [dev-dependencies]
-httpmock = "0.7"
+httpmock = "0.9"
 tempfile = "3.9"
 
 [[bin]]
