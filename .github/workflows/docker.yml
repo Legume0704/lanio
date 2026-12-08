@@ -85,7 +85,14 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      # Must match the Debian release in the Dockerfile. Compiled C artifacts
+      # (e.g. aws-lc for rustls) are cached in the Cargo target directory and
+      # are not invalidated when the base image changes, so keep caches scoped
+      # to the release. Bump this whenever the Dockerfile base image moves.
+      CARGO_CACHE_NS: bookworm
     strategy:
+      fail-fast: false
       matrix:
         include:
           - platform: linux/amd64
@@ -119,9 +126,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/lanio-cargo-${{ matrix.slug }}
-          key: cargo-${{ runner.os }}-${{ matrix.slug }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'askama.toml', 'Dockerfile') }}
+          key: cargo-${{ env.CARGO_CACHE_NS }}-${{ runner.os }}-${{ matrix.slug }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'askama.toml', 'Dockerfile') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ matrix.slug }}-
+            cargo-${{ env.CARGO_CACHE_NS }}-${{ runner.os }}-${{ matrix.slug }}-
 
       - name: Inject Cargo cache mounts
         uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723
