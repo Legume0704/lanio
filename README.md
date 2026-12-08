@@ -1,8 +1,14 @@
 # Lanio
 
-A Stremio add-on that serves your local media files as streams over your Local Area Network (LAN). Point it at a directory of movies and TV shows, and they'll appear as stream options inside Stremio alongside any other sources you use.
+An add-on for Stremio (or Stremio-like apps like Nuvio) that serves your local media files as streams over your Local Area Network (LAN). Point it at a directory of movies and TV shows, and they'll appear as stream options inside Stremio alongside any other sources you use.
 
 Built with Rust to be hyper efficient with a low footprint on your server!
+
+## Is this project abandoned?
+
+No, but I consider this project feature-complete. If you have any bugs or feature requests, please submit an issue! Or feel free to fork! This project will always remain free and open sourced.
+
+In video streaming apps, features such as [Jellyfin server support](https://nuviosync.com/blog/jellyfin-nuvio-setup) has arguably made this project obsolete. However, this is much more lightweight than a Jellyfin server, so it still serves a purpose in that regard, and I will continue maintaining it.
 
 ## How it works
 
