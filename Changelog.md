@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `actions/download-artifact` 8.0.1 -> 8.0.2
   - `Swatinem/rust-cache` 2.9.2 -> 2.9.3
 - Fix the file watcher no longer matching canonical paths on delete, which left removed files in the catalog
+- Fix the Docker image being built against Debian 13 (glibc 2.41) while running on Debian 12 (glibc 2.36), which failed at startup with a missing `GLIBC_2.38` symbol
 
 ## [0.6.1]
 
