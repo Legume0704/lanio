@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # Build stage
-FROM rust:1.93-slim AS builder
+# Build against the runtime stage's Debian release; newer rust:slim tags use
+# trixie, whose glibc bookworm cannot load.
+FROM rust:1.93-slim-bookworm AS builder
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -172,20 +172,25 @@ impl MediaScanner {
         // Process events
         while let Some(event) = rx.recv().await {
             tracing::debug!("Watcher event: {:?}", event);
+            let paths: Vec<PathBuf> = event
+                .paths
+                .iter()
+                .map(|path| Self::canonical_event_path(path))
+                .collect();
             match event.kind {
                 EventKind::Create(_) => {
-                    for path in event.paths {
-                        self.handle_creation(&path).await;
+                    for path in &paths {
+                        self.handle_creation(path).await;
                     }
                 }
                 EventKind::Remove(_) => {
-                    for path in event.paths {
-                        self.handle_removal(&path);
+                    for path in &paths {
+                        self.handle_removal(path);
                     }
                 }
                 EventKind::Modify(_) => {
-                    for path in event.paths {
-                        self.handle_rename(&path).await;
+                    for path in &paths {
+                        self.handle_rename(path).await;
                     }
                 }
                 _ => {}
@@ -193,6 +198,22 @@ impl MediaScanner {
         }
 
         Ok(())
+    }
+
+    /// Match the canonical paths the index stores. Removed files can't be
+    /// canonicalized, so resolve the parent instead.
+    fn canonical_event_path(path: &Path) -> PathBuf {
+        if let Ok(canonical) = path.canonicalize() {
+            return canonical;
+        }
+
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            if let Ok(canonical_parent) = parent.canonicalize() {
+                return canonical_parent.join(name);
+            }
+        }
+
+        path.to_path_buf()
     }
 
     fn is_existing_video_file(&self, path: &Path) -> bool {
