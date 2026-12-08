@@ -200,10 +200,8 @@ impl MediaScanner {
         Ok(())
     }
 
-    /// The scanner indexes canonical paths, but some watcher backends report the
-    /// path they were given. Resolve event paths the same way so lookups by path
-    /// keep matching. A removed file can no longer be canonicalized, so fall
-    /// back to resolving its parent directory and keeping the file name.
+    /// Match the canonical paths the index stores. Removed files can't be
+    /// canonicalized, so resolve the parent instead.
     fn canonical_event_path(path: &Path) -> PathBuf {
         if let Ok(canonical) = path.canonicalize() {
             return canonical;

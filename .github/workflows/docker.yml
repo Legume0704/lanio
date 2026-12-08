@@ -86,10 +86,8 @@ jobs:
       contents: read
       packages: write
     env:
-      # Must match the Debian release in the Dockerfile. Compiled C artifacts
-      # (e.g. aws-lc for rustls) are cached in the Cargo target directory and
-      # are not invalidated when the base image changes, so keep caches scoped
-      # to the release. Bump this whenever the Dockerfile base image moves.
+      # Scope caches to the Dockerfile's Debian release: cached C artifacts
+      # (aws-lc) are not rebuilt when the base image changes.
       CARGO_CACHE_NS: bookworm
     strategy:
       fail-fast: false

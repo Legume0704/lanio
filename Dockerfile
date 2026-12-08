@@ -1,9 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # Build stage
-# Pin the Debian release to the runtime stage below. `rust:slim` tracks the
-# current Debian release (trixie), whose newer glibc the bookworm runtime
-# cannot load.
+# Build against the runtime stage's Debian release; newer rust:slim tags use
+# trixie, whose glibc bookworm cannot load.
 FROM rust:1.93-slim-bookworm AS builder
 
 # Install build dependencies
