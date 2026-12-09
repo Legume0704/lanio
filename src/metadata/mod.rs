@@ -94,8 +94,9 @@ impl TmdbClient {
             search_response.results[best].title.clone(),
         );
 
-        tracing::info!(
-            "Found TMDB movie {} (IMDb: {})",
+        tracing::debug!(
+            "Found TMDB movie \"{}\" (TMDB={}, IMDb={})",
+            metadata.title.as_deref().unwrap_or(title),
             metadata.tmdb_id,
             metadata.imdb_id.as_deref().unwrap_or("none")
         );
@@ -164,8 +165,9 @@ impl TmdbClient {
         let metadata =
             self.tv_metadata(tv_id, &details, search_response.results[best].title.clone());
 
-        tracing::info!(
-            "Found TMDB series {} (IMDb: {})",
+        tracing::debug!(
+            "Found TMDB series \"{}\" (TMDB={}, IMDb={})",
+            metadata.title.as_deref().unwrap_or(title),
             metadata.tmdb_id,
             metadata.imdb_id.as_deref().unwrap_or("none")
         );
@@ -219,9 +221,10 @@ impl TmdbClient {
 
         let metadata = metadata?;
 
-        tracing::info!(
-            "Found metadata for IMDb ID {}: TMDB {}",
+        tracing::debug!(
+            "Found metadata for IMDb ID {}: \"{}\" (TMDB={})",
             imdb_id,
+            metadata.title.as_deref().unwrap_or("unknown"),
             metadata.tmdb_id
         );
 
@@ -287,9 +290,10 @@ impl TmdbClient {
             self.movie_metadata(tmdb_id, &details, None)
         };
 
-        tracing::info!(
-            "Found TMDB {} {} (IMDb: {})",
+        tracing::debug!(
+            "Found TMDB {} \"{}\" (TMDB={}, IMDb={})",
             kind,
+            metadata.title.as_deref().unwrap_or("unknown"),
             tmdb_id,
             metadata.imdb_id.as_deref().unwrap_or("none")
         );

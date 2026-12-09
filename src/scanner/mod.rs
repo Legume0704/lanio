@@ -570,6 +570,15 @@ impl MediaScanner {
             tmdb_votes: metadata.tmdb_votes,
         };
 
+        tracing::info!(
+            "Found {} \"{}\" (TMDB={}, IMDb={}) file={}",
+            file_info.content_type.as_wire(),
+            file_info.title,
+            file_info.tmdb_id,
+            file_info.imdb_id.as_deref().unwrap_or("none"),
+            file_name
+        );
+
         // Add to index
         match file_info.content_type {
             ContentType::Movie => {
