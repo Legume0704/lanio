@@ -4,6 +4,7 @@ use crate::config::Config;
 use crate::index::types::{ContentType, FileInfo, ParsedMetadata, UnmatchedFile};
 use crate::index::MediaIndex;
 use crate::metadata::TmdbClient;
+use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parser::{
     dir_chain, extract_imdb_id, extract_tmdb_id, parse_filename, parse_season_episode, DirKind,
@@ -190,9 +191,16 @@ impl MediaScanner {
                         self.handle_removal(path);
                     }
                 }
-                EventKind::Modify(_) => {
+                EventKind::Modify(ModifyKind::Name(_)) => {
                     for path in &paths {
                         self.handle_rename(path).await;
+                    }
+                }
+                // Data writes (for example, a copy in progress) would otherwise
+                // re-index the same file for every chunk.
+                EventKind::Modify(_) => {
+                    for path in &paths {
+                        self.handle_creation(path).await;
                     }
                 }
                 _ => {}
@@ -254,6 +262,11 @@ impl MediaScanner {
 
     async fn handle_creation(&self, path: &Path) {
         if self.is_existing_video_file(path) {
+            // Repeated create/write events for the same path are already covered.
+            if self.index.contains_path(path) {
+                tracing::debug!("Already indexed: {:?}", path);
+                return;
+            }
             tracing::info!("Detected new file: {:?}", path);
             if let Err(e) = self.add_file(path).await {
                 tracing::error!("Failed to add file {:?}: {}", path, e);
@@ -307,6 +320,11 @@ impl MediaScanner {
     async fn add_directory(&self, dir_path: &Path) -> anyhow::Result<()> {
         let files = self.scan_directory(dir_path)?;
         for path in files {
+            // A directory copy fires create events for the folders too, so skip
+            // files the watcher already indexed.
+            if self.index.contains_path(&path) {
+                continue;
+            }
             if let Err(e) = self.index_file(&path).await {
                 tracing::error!("Failed to index {:?}: {}", path, e);
             }

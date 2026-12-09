@@ -41,6 +41,14 @@ impl MediaIndex {
         self.entries.get(&media_id).map(|value| value.clone())
     }
 
+    /// Whether a movie or episode is already indexed at `file_path`.
+    pub fn contains_path(&self, file_path: &std::path::Path) -> bool {
+        self.entries.iter().any(|entry| match entry.value() {
+            IndexEntry::Movie(file_info) => file_info.file_path == file_path,
+            IndexEntry::Series(episodes) => episodes.iter().any(|ep| ep.file_path == file_path),
+        })
+    }
+
     pub fn get_episode(
         &self,
         content_type: &ContentType,
@@ -549,6 +557,17 @@ mod tests {
 
         assert!(index.get(&ContentType::Movie, "tt0000010").is_none());
         assert!(index.get(&ContentType::Movie, "tt0000011").is_some());
+    }
+
+    #[test]
+    fn contains_path_finds_movies_and_episodes() {
+        let index = MediaIndex::new();
+        index.insert_movie(movie("tt0000020", 20, "/movie.mkv"));
+        index.insert_episode(episode("tt0000021", 21, "/show/s01e01.mkv", 1, 1));
+
+        assert!(index.contains_path(&PathBuf::from("/movie.mkv")));
+        assert!(index.contains_path(&PathBuf::from("/show/s01e01.mkv")));
+        assert!(!index.contains_path(&PathBuf::from("/other.mkv")));
     }
 
     #[test]
