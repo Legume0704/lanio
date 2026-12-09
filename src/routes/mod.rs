@@ -59,13 +59,13 @@ fn build_stremio_subrouter(scanner: &Arc<MediaScanner>, config: &Arc<Config>) ->
     let subrouter = Router::new()
         .route("/manifest.json", get(get_manifest))
         .with_state(Arc::clone(config))
-        .route("/stream/:type/:id", get(stream_handler))
+        .route("/stream/{type}/{id}", get(stream_handler))
         .with_state(stream_state.clone())
-        .route("/meta/:type/:id", get(meta_handler))
+        .route("/meta/{type}/{id}", get(meta_handler))
         .with_state(stream_state.clone())
-        .route("/poster/:id", get(poster_handler))
+        .route("/poster/{id}", get(poster_handler))
         .with_state(stream_state)
-        .route("/catalog/:type/:id", get(catalog_handler))
+        .route("/catalog/{type}/{id}", get(catalog_handler))
         .with_state(catalog_state)
         .route("/video", get(video_handler))
         .with_state(streamer_state)
@@ -74,7 +74,7 @@ fn build_stremio_subrouter(scanner: &Arc<MediaScanner>, config: &Arc<Config>) ->
 
     if config.auth_token.is_some() {
         Router::new().nest(
-            "/:token",
+            "/{token}",
             subrouter.route_layer(middleware::from_fn_with_state(
                 Arc::clone(config),
                 token_auth,

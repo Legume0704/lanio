@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The add-on advertises the `tmdb:` ID prefix and resolves both `tt…` and `tmdb:<id>` stream requests
   - Catalog and meta IDs use the IMDb ID when present and fall back to `tmdb:<id>` for TMDB-only titles
 
+## [0.6.2]
+
+- Update Cargo dependencies:
+  - `axum` 0.7 -> 0.8 and `tower-http` 0.5 -> 0.7
+  - `reqwest` 0.11 -> 0.13 (enable the `query` feature)
+  - `notify` 6.1 -> 9.0
+  - `dashmap` 5.5 -> 6.2, `sha2` 0.10 -> 0.11
+  - `askama` 0.15 -> 0.16, `base64` 0.21 -> 0.23
+  - `thiserror` 1.0 -> 2.0, `httpmock` 0.7 -> 0.9
+  - Routine updates to `tokio`, `tokio-util`, `serde`, `serde_json`, `regex`, `lazy_static`, `walkdir`, `moka`, `anyhow`, `tracing-subscriber`, and `tempfile`
+- Update GitHub Actions used by the CI and Docker build workflows:
+  - `docker/login-action` 4.6.0 -> 4.8.0
+  - `actions/upload-artifact` 7.0.1 -> 7.0.2
+  - `actions/download-artifact` 8.0.1 -> 8.0.2
+  - `Swatinem/rust-cache` 2.9.2 -> 2.9.3
+- Fix the file watcher no longer matching canonical paths on delete, which left removed files in the catalog
+- Fix the Docker image being built against Debian 13 (glibc 2.41) while running on Debian 12 (glibc 2.36), which failed at startup with a missing `GLIBC_2.38` symbol
+
 ## [0.6.1]
 
 - Add dependabot for github actions and cargo
