@@ -1,7 +1,7 @@
 pub mod parser;
 
 use crate::config::Config;
-use crate::index::types::{ContentType, FileInfo, ParsedMetadata, UnmatchedFile};
+use crate::index::types::{ContentType, FileInfo, MediaId, ParsedMetadata, UnmatchedFile};
 use crate::index::MediaIndex;
 use crate::metadata::TmdbClient;
 use notify::event::ModifyKind;
@@ -588,14 +588,24 @@ impl MediaScanner {
             tmdb_votes: metadata.tmdb_votes,
         };
 
-        tracing::info!(
-            "Found {} \"{}\" (TMDB={}, IMDb={}) file={}",
+        // One info line per title; new episodes of a known show stay at debug.
+        let is_new_title = !self.index.contains(&MediaId::new(
+            file_info.content_type.clone(),
+            file_info.tmdb_id,
+        ));
+        let summary = format!(
+            "{} \"{}\" (TMDB={}, IMDb={}) file={}",
             file_info.content_type.as_wire(),
             file_info.title,
             file_info.tmdb_id,
             file_info.imdb_id.as_deref().unwrap_or("none"),
             file_name
         );
+        if is_new_title {
+            tracing::info!("Found {}", summary);
+        } else {
+            tracing::debug!("Indexed {}", summary);
+        }
 
         // Add to index
         match file_info.content_type {
