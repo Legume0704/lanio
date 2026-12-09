@@ -59,6 +59,16 @@ async fn tmdb_tagged_series_without_imdb_is_indexed_and_streamable() {
         prefixes.iter().any(|p| p == "tmdb:"),
         "manifest missing tmdb: prefix"
     );
+    let meta = manifest["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|resource| resource["name"] == "meta")
+        .expect("manifest missing meta resource");
+    assert!(
+        meta.get("idPrefixes").is_none(),
+        "meta must stay a fallback to avoid client not-found errors"
+    );
 
     let catalog: serde_json::Value = client
         .get(format!("{}/catalog/series/lanio-series", base_url))

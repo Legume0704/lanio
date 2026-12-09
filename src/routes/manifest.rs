@@ -43,7 +43,6 @@ fn manifest_data(config: &Config) -> Manifest {
     // Accept IMDb and TMDB-prefixed IDs (`tmdb:<id>`).
     let mut id_prefixes = vec!["tt".to_string(), "tmdb:".to_string()];
     let mut meta_types = vec!["movie".to_string(), "series".to_string()];
-    let mut meta_id_prefixes = vec!["tt".to_string(), "tmdb:".to_string()];
     let mut catalogs = vec![
         Catalog {
             id: "lanio-movies".to_string(),
@@ -61,7 +60,6 @@ fn manifest_data(config: &Config) -> Manifest {
         types.push("other".to_string());
         id_prefixes.push(UNMATCHED_ID_PREFIX.to_string());
         meta_types.push("other".to_string());
-        meta_id_prefixes.push(UNMATCHED_ID_PREFIX.to_string());
 
         catalogs.push(Catalog {
             id: UNMATCHED_CATALOG_ID.to_string(),
@@ -70,14 +68,15 @@ fn manifest_data(config: &Config) -> Manifest {
         });
     }
 
-    // Meta supports TMDB-only matched titles and unmatched files.
+    // No idPrefixes: clients treat meta as a fallback and do not surface
+    // "not found" errors for titles outside the local library.
     let resources = vec![
         Resource::Name("catalog".to_string()),
         Resource::Name("stream".to_string()),
         Resource::Detailed {
             name: "meta".to_string(),
             types: meta_types,
-            id_prefixes: Some(meta_id_prefixes),
+            id_prefixes: None,
         },
     ];
 
@@ -132,8 +131,10 @@ mod tests {
         assert_eq!(json["resources"][1], "stream");
         let meta = json["resources"][2].clone();
         assert_eq!(meta["name"], "meta");
-        assert_eq!(meta["idPrefixes"][0], "tt");
-        assert_eq!(meta["idPrefixes"][1], "tmdb:");
+        assert!(
+            meta.get("idPrefixes").is_none(),
+            "meta must stay a fallback so clients do not report not-found errors"
+        );
     }
 
     #[test]
@@ -164,8 +165,6 @@ mod tests {
         assert_eq!(meta["types"][0], "movie");
         assert_eq!(meta["types"][1], "series");
         assert_eq!(meta["types"][2], "other");
-        assert_eq!(meta["idPrefixes"][0], "tt");
-        assert_eq!(meta["idPrefixes"][1], "tmdb:");
-        assert_eq!(meta["idPrefixes"][2], UNMATCHED_ID_PREFIX);
+        assert!(meta.get("idPrefixes").is_none());
     }
 }
