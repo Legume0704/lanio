@@ -5,7 +5,9 @@ use crate::index::types::{ContentType, FileInfo, ParsedMetadata, UnmatchedFile};
 use crate::index::MediaIndex;
 use crate::metadata::TmdbClient;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use parser::{dir_chain, extract_imdb_id, parse_filename, parse_season_episode, DirKind};
+use parser::{
+    dir_chain, extract_imdb_id, extract_tmdb_id, parse_filename, parse_season_episode, DirKind,
+};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -401,8 +403,9 @@ impl MediaScanner {
         let mut title = parsed.title.clone();
         let mut year = parsed.year;
 
-        // Check for IMDb ID override in filename
+        // Filename ID overrides. Prefer IMDb when both are present.
         let mut imdb_id = extract_imdb_id(file_name);
+        let mut tmdb_id = extract_tmdb_id(file_name);
 
         // A season folder is a series signal on its own, so it counts even
         // without an SxxEyy in the filename.
@@ -419,10 +422,12 @@ impl MediaScanner {
 
         // For series, walk the folder chain above the file
         if is_series {
-            // Any folder may hold an IMDb ID override, including one above the
-            // season folder.
+            // Also check parent folders for ID overrides.
             if imdb_id.is_none() {
                 imdb_id = dir_chain.iter().find_map(|(name, _)| extract_imdb_id(name));
+            }
+            if tmdb_id.is_none() {
+                tmdb_id = dir_chain.iter().find_map(|(name, _)| extract_tmdb_id(name));
             }
 
             // The nearest non-season, non-disc folder is the show, so
@@ -450,10 +455,8 @@ impl MediaScanner {
             }
         }
 
-        // After trying the folder chain for series, check if we have a title.
-        // An IMDb ID override is enough on its own — TMDB supplies the title,
-        // so an unparseable title must not drop the file.
-        if title.is_empty() && imdb_id.is_none() {
+        // Need a title unless an explicit ID override is present.
+        if title.is_empty() && imdb_id.is_none() && tmdb_id.is_none() {
             self.note_unmatched(file_path);
             return Ok(false);
         }
@@ -462,6 +465,36 @@ impl MediaScanner {
         let metadata = if let Some(imdb_id) = imdb_id {
             tracing::debug!("Found IMDb ID override: {}", imdb_id);
             self.tmdb_client.get_metadata_by_imdb_id(&imdb_id).await
+        } else if let Some(tmdb_id) = tmdb_id {
+            tracing::debug!("Found TMDB ID override: {}", tmdb_id);
+            // TMDB ID namespace is ambiguous; try hinted type first, then fallback.
+            if is_series {
+                match self
+                    .tmdb_client
+                    .get_metadata_by_tmdb_id(tmdb_id, true)
+                    .await
+                {
+                    Some(metadata) => Some(metadata),
+                    None => {
+                        self.tmdb_client
+                            .get_metadata_by_tmdb_id(tmdb_id, false)
+                            .await
+                    }
+                }
+            } else {
+                match self
+                    .tmdb_client
+                    .get_metadata_by_tmdb_id(tmdb_id, false)
+                    .await
+                {
+                    Some(metadata) => Some(metadata),
+                    None => {
+                        self.tmdb_client
+                            .get_metadata_by_tmdb_id(tmdb_id, true)
+                            .await
+                    }
+                }
+            }
         } else if is_series {
             self.tmdb_client.search_tv_show(&title, year).await
         } else {
@@ -485,6 +518,7 @@ impl MediaScanner {
 
         // Create FileInfo
         let file_info = FileInfo {
+            tmdb_id: metadata.tmdb_id,
             imdb_id: metadata.imdb_id.clone(),
             title,
             year,
@@ -505,9 +539,10 @@ impl MediaScanner {
                     .episode
                     .or_else(|| season_from_dir.and_then(|_| parse_season_episode(file_name))),
             },
-            poster: self
-                .config
-                .poster_url_for(&metadata.imdb_id)
+            poster: metadata
+                .imdb_id
+                .as_deref()
+                .and_then(|imdb_id| self.config.poster_url_for(imdb_id))
                 .or_else(|| metadata.poster_url.clone()),
             description: metadata.overview.clone(),
             tmdb_rating: metadata.tmdb_rating,
@@ -517,10 +552,10 @@ impl MediaScanner {
         // Add to index
         match file_info.content_type {
             ContentType::Movie => {
-                self.index.insert_movie(metadata.imdb_id.clone(), file_info);
+                self.index.insert_movie(file_info);
             }
             ContentType::Series => {
-                self.index.insert_episode(metadata.imdb_id, file_info);
+                self.index.insert_episode(file_info);
             }
         }
 
@@ -599,16 +634,13 @@ mod tests {
         });
         server.mock(|when, then| {
             when.method(httpmock::Method::GET)
-                .path(format!("/tv/{}/external_ids", id));
-            then.status(200)
-                .json_body(serde_json::json!({ "imdb_id": imdb }));
-        });
-        server.mock(|when, then| {
-            when.method(httpmock::Method::GET)
-                .path(format!("/tv/{}", id));
+                .path(format!("/tv/{}", id))
+                .query_param("append_to_response", "external_ids");
             then.status(200).json_body(serde_json::json!({
+                "id": id,
                 "name": query,
-                "first_air_date": format!("{year}-01-20")
+                "first_air_date": format!("{year}-01-20"),
+                "external_ids": { "imdb_id": imdb }
             }));
         });
     }
@@ -697,6 +729,7 @@ mod tests {
             when.method(httpmock::Method::GET).path("/find/tt1099212");
             then.status(200).json_body(serde_json::json!({
                 "movie_results": [{
+                    "id": 65754,
                     "title": "2012",
                     "overview": "A Mayan apocalypse.",
                     "release_date": "2009-11-13",
@@ -719,7 +752,7 @@ mod tests {
              parsed title is empty"
         );
         assert!(matches!(
-            scanner.index.get("tt1099212"),
+            scanner.index.get(&ContentType::Movie, "tt1099212"),
             Some(IndexEntry::Movie(_))
         ));
     }
@@ -757,7 +790,8 @@ mod tests {
 
         assert!(scanner.index_file(&file).await.unwrap());
 
-        let Some(IndexEntry::Movie(indexed)) = scanner.index.get("tt1099212") else {
+        let Some(IndexEntry::Movie(indexed)) = scanner.index.get(&ContentType::Movie, "tt1099212")
+        else {
             panic!("expected 2012 to be indexed as a movie");
         };
         assert_eq!(indexed.title, "2012");
@@ -784,15 +818,13 @@ mod tests {
         });
         server.mock(|when, then| {
             when.method(httpmock::Method::GET)
-                .path("/tv/200/external_ids");
-            then.status(200)
-                .json_body(serde_json::json!({ "imdb_id": "tt0417299" }));
-        });
-        server.mock(|when, then| {
-            when.method(httpmock::Method::GET).path("/tv/200");
+                .path("/tv/200")
+                .query_param("append_to_response", "external_ids");
             then.status(200).json_body(serde_json::json!({
+                "id": 200,
                 "name": "Avatar: The Last Airbender",
-                "first_air_date": "2005-02-08"
+                "first_air_date": "2005-02-08",
+                "external_ids": { "imdb_id": "tt0417299" }
             }));
         });
 
@@ -805,7 +837,10 @@ mod tests {
 
         assert!(scanner.index_file(&file).await.unwrap());
         assert!(
-            matches!(scanner.index.get("tt0417299"), Some(IndexEntry::Series(_))),
+            matches!(
+                scanner.index.get(&ContentType::Series, "tt0417299"),
+                Some(IndexEntry::Series(_))
+            ),
             "the 2005 series must be indexed using the year from the parent directory"
         );
     }
@@ -828,7 +863,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("expected the season folder not to hide the 2008 series");
         };
         assert_eq!(episodes[0].parsed.season, Some(1));
@@ -844,6 +881,7 @@ mod tests {
             then.status(200).json_body(serde_json::json!({
                 "movie_results": [],
                 "tv_results": [{
+                    "id": 1396,
                     "name": "Breaking Bad",
                     "first_air_date": "2008-01-20",
                     "poster_path": "/poster.jpg"
@@ -863,7 +901,7 @@ mod tests {
 
         assert!(scanner.index_file(&file).await.unwrap());
         assert!(matches!(
-            scanner.index.get("tt0903747"),
+            scanner.index.get(&ContentType::Series, "tt0903747"),
             Some(IndexEntry::Series(_))
         ));
     }
@@ -886,7 +924,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("a file in a season folder must not be indexed as a movie");
         };
         assert_eq!(episodes[0].parsed.season, Some(1));
@@ -913,7 +953,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("a file in a Specials folder must be indexed as a series");
         };
         assert_eq!(episodes[0].parsed.season, Some(0));
@@ -937,7 +979,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("expected the episode to be indexed against the show folder");
         };
         assert_eq!(episodes[0].parsed.season, Some(1));
@@ -963,7 +1007,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("expected the episode to be indexed against the show folder");
         };
         assert_eq!(episodes[0].parsed.season, Some(1));
@@ -989,7 +1035,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("expected the episode to be indexed against the show folder");
         };
         assert_eq!(episodes[0].parsed.season, Some(1));
@@ -1014,7 +1062,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("expected the episode to be indexed against the show folder");
         };
         assert_eq!(episodes[0].parsed.season, Some(1));
@@ -1038,7 +1088,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("expected the episode to be indexed against the show folder");
         };
         assert_eq!(episodes[0].parsed.season, Some(1));
@@ -1066,7 +1118,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("expected Breaking Bad to be indexed");
         };
         assert_eq!(episodes[0].parsed.season, Some(2));
@@ -1092,7 +1146,9 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
 
         assert!(scanner.index_file(&file).await.unwrap());
-        let Some(IndexEntry::Series(episodes)) = scanner.index.get("tt0903747") else {
+        let Some(IndexEntry::Series(episodes)) =
+            scanner.index.get(&ContentType::Series, "tt0903747")
+        else {
             panic!("the show folder must be read through the disc folder");
         };
         assert_eq!(episodes[0].parsed.season, Some(1));
@@ -1136,7 +1192,10 @@ mod tests {
 
         assert!(scanner.index_file(&file).await.unwrap());
         assert!(
-            matches!(scanner.index.get("tt1727587"), Some(IndexEntry::Movie(_))),
+            matches!(
+                scanner.index.get(&ContentType::Movie, "tt1727587"),
+                Some(IndexEntry::Movie(_))
+            ),
             "only a season folder that owns the file makes it an episode"
         );
     }
@@ -1158,15 +1217,13 @@ mod tests {
         });
         server.mock(|when, then| {
             when.method(httpmock::Method::GET)
-                .path("/tv/1396/external_ids");
-            then.status(200)
-                .json_body(serde_json::json!({ "imdb_id": "tt0903747" }));
-        });
-        server.mock(|when, then| {
-            when.method(httpmock::Method::GET).path("/tv/1396");
+                .path("/tv/1396")
+                .query_param("append_to_response", "external_ids");
             then.status(200).json_body(serde_json::json!({
+                "id": 1396,
                 "name": "Breaking Bad",
-                "first_air_date": "2008-01-20"
+                "first_air_date": "2008-01-20",
+                "external_ids": { "imdb_id": "tt0903747" }
             }));
         });
 
@@ -1187,7 +1244,7 @@ mod tests {
              without one rather than borrowing 2019 from TV (2019)"
         );
         assert!(matches!(
-            scanner.index.get("tt0903747"),
+            scanner.index.get(&ContentType::Series, "tt0903747"),
             Some(IndexEntry::Series(_))
         ));
     }
@@ -1324,7 +1381,7 @@ mod tests {
             "a file that now matches must not stay in the unmatched catalog"
         );
         assert!(matches!(
-            scanner.index.get("tt1727587"),
+            scanner.index.get(&ContentType::Movie, "tt1727587"),
             Some(IndexEntry::Movie(_))
         ));
     }

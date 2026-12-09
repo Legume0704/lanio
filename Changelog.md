@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0]
+
+- Add TMDB ID support for matched files and stream lookups
+  - Files tagged with a TMDB ID (for example `[tmdbid-341801]`) are indexed directly from TMDB, including titles with no IMDb ID
+  - The add-on advertises the `tmdb:` ID prefix and resolves both `tt…` and `tmdb:<id>` stream requests
+  - Catalog and meta IDs use the IMDb ID when present and fall back to `tmdb:<id>` for TMDB-only titles
+
 ## [0.6.1]
 
 - Add dependabot for github actions and cargo

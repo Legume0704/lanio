@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::error::{AppError, Result};
-use crate::index::types::IndexEntry;
+use crate::index::types::{ContentType, IndexEntry, TMDB_ID_PREFIX};
 use crate::scanner::MediaScanner;
 use axum::{
     extract::{Path, State},
@@ -93,24 +93,22 @@ async fn stream_inner(
         };
     }
 
-    let file_info = if content_type == "series" && id.contains(':') {
-        // Parse season:episode from ID (format: tt1234567:1:1)
-        let parts: Vec<&str> = id.split(':').collect();
-        let imdb_id = parts[0];
-        let season = parts
-            .get(1)
-            .and_then(|s| s.parse::<u16>().ok())
-            .ok_or_else(|| AppError::InvalidPath("Invalid season".into()))?;
-        let episode = parts
-            .get(2)
-            .and_then(|s| s.parse::<u16>().ok())
-            .ok_or_else(|| AppError::InvalidPath("Invalid episode".into()))?;
+    let Some(resource_type) = ContentType::from_wire(&content_type) else {
+        return Ok(Json(StreamResponse { streams: vec![] }));
+    };
 
-        match state.scanner.index.get_episode(imdb_id, season, episode) {
+    let file_info = if resource_type == ContentType::Series {
+        // Stream ID is `<metaId>:<season>:<episode>` (meta ID may contain colons).
+        let (series_id, season, episode) = parse_series_stream_id(&id)?;
+        match state
+            .scanner
+            .index
+            .get_episode(&resource_type, &series_id, season, episode)
+        {
             Some(file_info) => {
                 tracing::info!(
-                    "File found. IMDb={}, Season={}, Episode={}, Path={}",
-                    id,
+                    "File found. ID={}, Season={}, Episode={}, Path={}",
+                    series_id,
                     season,
                     episode,
                     file_info.file_path.to_string_lossy()
@@ -119,8 +117,8 @@ async fn stream_inner(
             }
             None => {
                 tracing::info!(
-                    "File not found. IMDb={}, Season={}, Episode={}",
-                    imdb_id,
+                    "File not found. ID={}, Season={}, Episode={}",
+                    series_id,
                     season,
                     episode
                 );
@@ -129,10 +127,10 @@ async fn stream_inner(
         }
     } else {
         // For movies
-        match state.scanner.index.get(&id) {
+        match state.scanner.index.get(&resource_type, &id) {
             Some(IndexEntry::Movie(file_info)) => {
                 tracing::info!(
-                    "File found. IMDb={} Path={}",
+                    "File found. ID={} Path={}",
                     id,
                     file_info.file_path.to_string_lossy()
                 );
@@ -144,7 +142,7 @@ async fn stream_inner(
                 ))
             }
             None => {
-                tracing::info!("File not found. IMDb={}", id);
+                tracing::info!("File not found. ID={}", id);
                 return Ok(Json(StreamResponse { streams: vec![] }));
             }
         }
@@ -157,6 +155,35 @@ async fn stream_inner(
     Ok(Json(StreamResponse {
         streams: vec![stream],
     }))
+}
+
+/// Parses `<metaId>:season:episode` from the right (supports `tmdb:<id>`).
+fn parse_series_stream_id(id: &str) -> Result<(String, u16, u16)> {
+    let parts: Vec<&str> = id.rsplitn(3, ':').collect();
+    if parts.len() != 3 {
+        return Err(AppError::InvalidPath(
+            "Series requires season:episode format".into(),
+        ));
+    }
+
+    let episode = parts[0]
+        .parse::<u16>()
+        .map_err(|_| AppError::InvalidPath("Invalid episode".into()))?;
+    let season = parts[1]
+        .parse::<u16>()
+        .map_err(|_| AppError::InvalidPath("Invalid season".into()))?;
+    let series_id = parts[2].to_string();
+
+    if series_id.is_empty() {
+        return Err(AppError::InvalidPath("Missing series ID".into()));
+    }
+
+    let lower = series_id.to_ascii_lowercase();
+    if !lower.starts_with("tt") && !lower.starts_with(TMDB_ID_PREFIX) {
+        return Err(AppError::InvalidPath("Unsupported series ID".into()));
+    }
+
+    Ok((series_id, season, episode))
 }
 
 /// Builds a URL on this add-on, including the auth token when one is set.
@@ -214,5 +241,31 @@ pub fn stream_for_file(title: &str, file_path: &FilePath, config: &Config) -> St
             video_size: file_size,
             filename,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_imdb_series_stream_id() {
+        let (id, season, episode) = parse_series_stream_id("tt1234567:1:2").unwrap();
+        assert_eq!(id, "tt1234567");
+        assert_eq!(season, 1);
+        assert_eq!(episode, 2);
+    }
+
+    #[test]
+    fn parses_prefixed_tmdb_series_stream_id() {
+        let (id, season, episode) = parse_series_stream_id("tmdb:341801:1:3").unwrap();
+        assert_eq!(id, "tmdb:341801");
+        assert_eq!(season, 1);
+        assert_eq!(episode, 3);
+    }
+
+    #[test]
+    fn rejects_series_stream_id_without_prefix() {
+        assert!(parse_series_stream_id("341801:1:3").is_err());
     }
 }

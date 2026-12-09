@@ -5,8 +5,8 @@ use moka::future::Cache;
 use rate_limiter::RateLimiter;
 use std::time::Duration;
 use types::{
-    MediaMetadata, TmdbFindResponse, TmdbMovieDetails, TmdbSearchResponse, TmdbSearchResult,
-    TmdbTvDetails, TmdbTvExternalIds,
+    MediaMetadata, TmdbFindResponse, TmdbFindResult, TmdbMovieDetails, TmdbSearchResponse,
+    TmdbSearchResult, TmdbTvDetails,
 };
 
 pub struct TmdbClient {
@@ -48,7 +48,7 @@ impl TmdbClient {
         let _permit = self.rate_limiter.acquire().await;
 
         // Search for movie
-        let mut url = format!("{}/search/movie", self.base_url);
+        let url = format!("{}/search/movie", self.base_url);
         let mut params = vec![
             ("api_key", self.api_key.clone()),
             ("query", title.to_string()),
@@ -74,10 +74,10 @@ impl TmdbClient {
         let best = best_result_index(&search_response.results, year)?;
         let movie_id = search_response.results[best].id;
 
-        // Get movie details to retrieve IMDb ID
+        // Get movie details to retrieve the IMDb ID when TMDB has one
         let _permit = self.rate_limiter.acquire().await;
 
-        url = format!("{}/movie/{}", self.base_url, movie_id);
+        let url = format!("{}/movie/{}", self.base_url, movie_id);
         let response = self
             .client
             .get(&url)
@@ -88,14 +88,17 @@ impl TmdbClient {
 
         let details: TmdbMovieDetails = response.json().await.ok()?;
 
-        let imdb_id = details.imdb_id.clone()?;
         let metadata = self.movie_metadata(
-            imdb_id,
+            movie_id,
             &details,
             search_response.results[best].title.clone(),
         );
 
-        tracing::info!("Found IMDb ID for {}: {}", title, metadata.imdb_id);
+        tracing::info!(
+            "Found TMDB movie {} (IMDb: {})",
+            metadata.tmdb_id,
+            metadata.imdb_id.as_deref().unwrap_or("none")
+        );
 
         // Cache the result
         self.cache.insert(cache_key, metadata.clone()).await;
@@ -115,7 +118,7 @@ impl TmdbClient {
         let _permit = self.rate_limiter.acquire().await;
 
         // Search for TV show
-        let mut url = format!("{}/search/tv", self.base_url);
+        let url = format!("{}/search/tv", self.base_url);
         let mut params = vec![
             ("api_key", self.api_key.clone()),
             ("query", title.to_string()),
@@ -141,43 +144,31 @@ impl TmdbClient {
         let best = best_result_index(&search_response.results, year)?;
         let tv_id = search_response.results[best].id;
 
-        // Get external IDs to retrieve IMDb ID
+        // Single call gives details + external IDs (works when IMDb is missing).
         let _permit = self.rate_limiter.acquire().await;
 
-        url = format!("{}/tv/{}/external_ids", self.base_url, tv_id);
+        let url = format!("{}/tv/{}", self.base_url, tv_id);
         let response = self
             .client
             .get(&url)
-            .query(&[("api_key", &self.api_key)])
+            .query(&[
+                ("api_key", self.api_key.as_str()),
+                ("append_to_response", "external_ids"),
+            ])
             .send()
             .await
             .ok()?;
 
-        let external_ids: TmdbTvExternalIds = response.json().await.ok()?;
+        let details: TmdbTvDetails = response.json().await.ok()?;
 
-        let imdb_id = external_ids.imdb_id?;
+        let metadata =
+            self.tv_metadata(tv_id, &details, search_response.results[best].title.clone());
 
-        // Get TV show details to retrieve poster
-        let _permit = self.rate_limiter.acquire().await;
-
-        let details_url = format!("{}/tv/{}", self.base_url, tv_id);
-        let details_response = self
-            .client
-            .get(&details_url)
-            .query(&[("api_key", &self.api_key)])
-            .send()
-            .await
-            .ok()?;
-
-        let details: TmdbTvDetails = details_response.json().await.ok()?;
-
-        let metadata = self.tv_metadata(
-            imdb_id,
-            &details,
-            search_response.results[best].title.clone(),
+        tracing::info!(
+            "Found TMDB series {} (IMDb: {})",
+            metadata.tmdb_id,
+            metadata.imdb_id.as_deref().unwrap_or("none")
         );
-
-        tracing::info!("Found IMDb ID for {}: {}", title, metadata.imdb_id);
 
         // Cache the result
         self.cache.insert(cache_key, metadata.clone()).await;
@@ -218,53 +209,133 @@ impl TmdbClient {
 
         // Check movie results first, then TV results
         let metadata = if !find_response.movie_results.is_empty() {
-            let result = &find_response.movie_results[0];
-            MediaMetadata {
-                imdb_id: imdb_id.to_string(),
-                title: result.title.clone(),
-                year: parse_year(&result.release_date),
-                overview: result.overview.clone(),
-                poster_url: result
-                    .poster_path
-                    .clone()
-                    .map(|path| format!("{}{}", self.image_base_url, path)),
-                tmdb_rating: result.vote_average,
-                tmdb_votes: result.vote_count,
-            }
+            self.find_metadata(imdb_id, &find_response.movie_results[0])
         } else if !find_response.tv_results.is_empty() {
-            let result = &find_response.tv_results[0];
-            MediaMetadata {
-                imdb_id: imdb_id.to_string(),
-                title: result.title.clone(),
-                year: parse_year(&result.first_air_date),
-                overview: result.overview.clone(),
-                poster_url: result
-                    .poster_path
-                    .clone()
-                    .map(|path| format!("{}{}", self.image_base_url, path)),
-                tmdb_rating: result.vote_average,
-                tmdb_votes: result.vote_count,
-            }
+            self.find_metadata(imdb_id, &find_response.tv_results[0])
         } else {
             tracing::debug!("No TMDB results for IMDb ID: {}", imdb_id);
             return None;
         };
 
-        tracing::info!("Found metadata for IMDb ID: {}", imdb_id);
+        let metadata = metadata?;
+
+        tracing::info!(
+            "Found metadata for IMDb ID {}: TMDB {}",
+            imdb_id,
+            metadata.tmdb_id
+        );
 
         // Cache the result
         self.cache.insert(cache_key, metadata.clone()).await;
         Some(metadata)
     }
 
+    /// Looks up metadata by TMDB ID (`movie` or `tv` endpoint).
+    pub async fn get_metadata_by_tmdb_id(
+        &self,
+        tmdb_id: u64,
+        is_series: bool,
+    ) -> Option<MediaMetadata> {
+        let kind = if is_series { "tv" } else { "movie" };
+        let cache_key = format!("tmdb:{}:{}", kind, tmdb_id);
+
+        // Check cache first
+        if let Some(cached) = self.cache.get(&cache_key).await {
+            tracing::debug!("Cache hit for TMDB {} {}", kind, tmdb_id);
+            return Some(cached);
+        }
+
+        // Rate limit
+        let _permit = self.rate_limiter.acquire().await;
+
+        let metadata = if is_series {
+            let url = format!("{}/tv/{}", self.base_url, tmdb_id);
+            let response = self
+                .client
+                .get(&url)
+                .query(&[
+                    ("api_key", self.api_key.as_str()),
+                    ("append_to_response", "external_ids"),
+                ])
+                .send()
+                .await
+                .ok()?;
+
+            if !response.status().is_success() {
+                tracing::debug!("TMDB has no series with ID {}", tmdb_id);
+                return None;
+            }
+
+            let details: TmdbTvDetails = response.json().await.ok()?;
+            self.tv_metadata(tmdb_id, &details, None)
+        } else {
+            let url = format!("{}/movie/{}", self.base_url, tmdb_id);
+            let response = self
+                .client
+                .get(&url)
+                .query(&[("api_key", &self.api_key)])
+                .send()
+                .await
+                .ok()?;
+
+            if !response.status().is_success() {
+                tracing::debug!("TMDB has no movie with ID {}", tmdb_id);
+                return None;
+            }
+
+            let details: TmdbMovieDetails = response.json().await.ok()?;
+            self.movie_metadata(tmdb_id, &details, None)
+        };
+
+        tracing::info!(
+            "Found TMDB {} {} (IMDb: {})",
+            kind,
+            tmdb_id,
+            metadata.imdb_id.as_deref().unwrap_or("none")
+        );
+
+        self.cache.insert(cache_key, metadata.clone()).await;
+        Some(metadata)
+    }
+
+    fn find_metadata(&self, imdb_id: &str, result: &TmdbFindResult) -> Option<MediaMetadata> {
+        // Need TMDB ID for the internal key.
+        if result.id == 0 {
+            tracing::warn!("TMDB find result for {} has no TMDB ID", imdb_id);
+            return None;
+        }
+
+        let is_tv = result.first_air_date.is_some();
+        let date = if is_tv {
+            result.first_air_date.as_ref()
+        } else {
+            result.release_date.as_ref()
+        };
+
+        Some(MediaMetadata {
+            tmdb_id: result.id,
+            imdb_id: Some(imdb_id.to_string()),
+            title: result.title.clone(),
+            year: date.and_then(|date| parse_year(&Some(date.clone()))),
+            overview: result.overview.clone(),
+            poster_url: result
+                .poster_path
+                .clone()
+                .map(|path| format!("{}{}", self.image_base_url, path)),
+            tmdb_rating: result.vote_average,
+            tmdb_votes: result.vote_count,
+        })
+    }
+
     fn movie_metadata(
         &self,
-        imdb_id: String,
+        tmdb_id: u64,
         details: &TmdbMovieDetails,
         fallback_title: Option<String>,
     ) -> MediaMetadata {
         MediaMetadata {
-            imdb_id,
+            tmdb_id,
+            imdb_id: details.imdb_id.clone(),
             title: details.title.clone().or(fallback_title),
             year: parse_year(&details.release_date),
             overview: details.overview.clone(),
@@ -279,12 +350,16 @@ impl TmdbClient {
 
     fn tv_metadata(
         &self,
-        imdb_id: String,
+        tmdb_id: u64,
         details: &TmdbTvDetails,
         fallback_title: Option<String>,
     ) -> MediaMetadata {
         MediaMetadata {
-            imdb_id,
+            tmdb_id,
+            imdb_id: details
+                .external_ids
+                .as_ref()
+                .and_then(|external| external.imdb_id.clone()),
             title: details.name.clone().or(fallback_title),
             year: parse_year(&details.first_air_date),
             overview: details.overview.clone(),
@@ -417,9 +492,11 @@ mod tests {
         let client = TmdbClient::new("fake".into(), server.base_url(), "http://img".into());
         let metadata = client
             .search_movie("Avatar The Last Airbender", Some(2005))
-            .await;
+            .await
+            .unwrap();
 
-        assert_eq!(metadata.unwrap().imdb_id, "tt0417299");
+        assert_eq!(metadata.tmdb_id, 200);
+        assert_eq!(metadata.imdb_id.as_deref(), Some("tt0417299"));
     }
 
     #[tokio::test]
@@ -439,23 +516,128 @@ mod tests {
         });
         server.mock(|when, then| {
             when.method(httpmock::Method::GET)
-                .path("/tv/200/external_ids");
-            then.status(200)
-                .json_body(serde_json::json!({ "imdb_id": "tt0417299" }));
-        });
-        server.mock(|when, then| {
-            when.method(httpmock::Method::GET).path("/tv/200");
+                .path("/tv/200")
+                .query_param("append_to_response", "external_ids");
             then.status(200).json_body(serde_json::json!({
+                "id": 200,
                 "name": "Avatar: The Last Airbender",
-                "first_air_date": "2005-02-08"
+                "first_air_date": "2005-02-08",
+                "external_ids": { "imdb_id": "tt0417299" }
             }));
         });
 
         let client = TmdbClient::new("fake".into(), server.base_url(), "http://img".into());
         let metadata = client
             .search_tv_show("Avatar The Last Airbender", Some(2005))
-            .await;
+            .await
+            .unwrap();
 
-        assert_eq!(metadata.unwrap().imdb_id, "tt0417299");
+        assert_eq!(metadata.tmdb_id, 200);
+        assert_eq!(metadata.imdb_id.as_deref(), Some("tt0417299"));
+    }
+
+    #[tokio::test]
+    async fn search_tv_show_accepts_a_series_without_an_imdb_id() {
+        let server = httpmock::MockServer::start();
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET)
+                .path("/search/tv")
+                .query_param("query", "Room For Change");
+            then.status(200).json_body(serde_json::json!({
+                "results": [
+                    { "id": 341801, "name": "Room For Change", "first_air_date": "2023-01-01" }
+                ]
+            }));
+        });
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET)
+                .path("/tv/341801")
+                .query_param("append_to_response", "external_ids");
+            then.status(200).json_body(serde_json::json!({
+                "id": 341801,
+                "name": "Room For Change",
+                "first_air_date": "2023-01-01",
+                "external_ids": {}
+            }));
+        });
+
+        let client = TmdbClient::new("fake".into(), server.base_url(), "http://img".into());
+        let metadata = client
+            .search_tv_show("Room For Change", None)
+            .await
+            .unwrap();
+
+        assert_eq!(metadata.tmdb_id, 341801);
+        assert_eq!(metadata.imdb_id, None);
+    }
+
+    #[tokio::test]
+    async fn get_metadata_by_imdb_id_keeps_the_tmdb_id_from_find() {
+        let server = httpmock::MockServer::start();
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET)
+                .path("/find/tt1099212")
+                .query_param("external_source", "imdb_id");
+            then.status(200).json_body(serde_json::json!({
+                "movie_results": [{
+                    "id": 65754,
+                    "title": "2012",
+                    "overview": "A Mayan apocalypse.",
+                    "release_date": "2009-11-13",
+                    "poster_path": "/poster.jpg",
+                    "vote_average": 6.8,
+                    "vote_count": 9000
+                }],
+                "tv_results": []
+            }));
+        });
+
+        let client = TmdbClient::new("fake".into(), server.base_url(), "http://img".into());
+        let metadata = client.get_metadata_by_imdb_id("tt1099212").await.unwrap();
+
+        assert_eq!(metadata.tmdb_id, 65754);
+        assert_eq!(metadata.imdb_id.as_deref(), Some("tt1099212"));
+    }
+
+    #[tokio::test]
+    async fn get_metadata_by_tmdb_id_uses_the_series_endpoint() {
+        let server = httpmock::MockServer::start();
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET)
+                .path("/tv/341801")
+                .query_param("append_to_response", "external_ids");
+            then.status(200).json_body(serde_json::json!({
+                "id": 341801,
+                "name": "Room For Change",
+                "first_air_date": "2023-01-01",
+                "external_ids": { "imdb_id": "tt0003418" }
+            }));
+        });
+
+        let client = TmdbClient::new("fake".into(), server.base_url(), "http://img".into());
+        let metadata = client.get_metadata_by_tmdb_id(341801, true).await.unwrap();
+
+        assert_eq!(metadata.tmdb_id, 341801);
+        assert_eq!(metadata.imdb_id.as_deref(), Some("tt0003418"));
+    }
+
+    #[tokio::test]
+    async fn get_metadata_by_tmdb_id_uses_the_movie_endpoint() {
+        let server = httpmock::MockServer::start();
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET).path("/movie/341801");
+            then.status(200).json_body(serde_json::json!({
+                "id": 341801,
+                "title": "Some Movie",
+                "release_date": "2023-01-01"
+            }));
+        });
+
+        let client = TmdbClient::new("fake".into(), server.base_url(), "http://img".into());
+        let metadata = client.get_metadata_by_tmdb_id(341801, false).await.unwrap();
+
+        assert_eq!(metadata.tmdb_id, 341801);
+        assert_eq!(metadata.imdb_id, None);
+        assert_eq!(metadata.title.as_deref(), Some("Some Movie"));
     }
 }

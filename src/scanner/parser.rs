@@ -36,6 +36,10 @@ lazy_static! {
     // IMDb ID: tt1234567 or tt12345678
     static ref IMDB_ID_REGEX: Regex = Regex::new(r"(?i)tt\d{7,8}").unwrap();
 
+    // TMDB ID tag: `[tmdbid-341801]`, `tmdb=341801`, `tmdb:341801`, ...
+    static ref TMDB_ID_REGEX: Regex =
+        Regex::new(r"(?i)\btmdb(?:id)?\s*[:=\-_.]?\s*(\d{1,9})").unwrap();
+
     // Clean up: empty brackets, file extensions, orphaned brackets
     static ref EMPTY_BRACKETS: Regex = Regex::new(r"\(\s*\)|\[\s*\]").unwrap();
     static ref ORPHANED_BRACKETS: Regex = Regex::new(r"[\(\[\]\)]").unwrap();
@@ -58,7 +62,8 @@ pub struct ParsedFilename {
 pub fn parse_filename(filename: &str) -> ParsedFilename {
     let mut working = filename.to_string();
 
-    // An IMDb ID is metadata, never part of the title.
+    // An IMDb or TMDB ID is metadata, never part of the title.
+    working = TMDB_ID_REGEX.replace_all(&working, " ").to_string();
     working = IMDB_ID_REGEX.replace_all(&working, " ").to_string();
 
     // Extract year and its position. A number only counts as a year when there
@@ -119,6 +124,13 @@ pub fn parse_filename(filename: &str) -> ParsedFilename {
 
 pub fn extract_imdb_id(text: &str) -> Option<String> {
     IMDB_ID_REGEX.find(text).map(|m| m.as_str().to_lowercase())
+}
+
+pub fn extract_tmdb_id(text: &str) -> Option<u64> {
+    TMDB_ID_REGEX
+        .captures(text)
+        .and_then(|caps| caps.get(1))
+        .and_then(|m| m.as_str().parse::<u64>().ok())
 }
 
 /// What a directory between a media file and the library root declares.
@@ -351,6 +363,21 @@ mod tests {
     fn test_imdb_id_is_stripped_from_title() {
         let parsed = parse_filename("Movie.Name.tt1234567.mkv");
         assert_eq!(parsed.title, "Movie Name");
+    }
+
+    #[test]
+    fn test_extract_tmdb_id_from_bracketed_tag() {
+        let id = extract_tmdb_id("Room For Change - S01E03 [tmdbid-341801].mkv");
+        assert_eq!(id, Some(341801));
+    }
+
+    #[test]
+    fn test_tmdb_id_is_stripped_from_title() {
+        let parsed = parse_filename("Room For Change - S01E03 - Aflevering 3 [tmdbid-341801].mkv");
+        assert_eq!(parsed.title, "Room For Change");
+        assert_eq!(parsed.season, Some(1));
+        assert_eq!(parsed.episode, Some(3));
+        assert!(parsed.is_series);
     }
 
     #[test]

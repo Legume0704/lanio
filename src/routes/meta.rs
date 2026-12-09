@@ -1,3 +1,4 @@
+use crate::index::types::{ContentType, IndexEntry};
 use crate::routes::poster::poster_url;
 use crate::routes::stream::{stream_for_file, Stream, StreamState};
 use axum::{
@@ -50,32 +51,105 @@ pub async fn meta_handler(
 }
 
 fn meta_inner(content_type: String, id: String, state: &StreamState) -> MetaResponse {
-    let id = id.strip_suffix(".json").unwrap_or(&id);
+    let id = id.strip_suffix(".json").unwrap_or(&id).to_string();
 
-    if content_type != "other" || !state.config.unmatched_catalog {
-        return MetaResponse { meta: None };
+    if content_type == "other" {
+        if !state.config.unmatched_catalog {
+            return MetaResponse { meta: None };
+        }
+
+        let Some(file) = state.scanner.index.get_unmatched(&id) else {
+            return MetaResponse { meta: None };
+        };
+
+        let stream = stream_for_file(&file.title, &file.file_path, &state.config);
+        let poster = poster_url(&state.config, &file);
+
+        return MetaResponse {
+            meta: Some(Meta {
+                id: file.id.clone(),
+                content_type: "other".to_string(),
+                name: file.title.clone(),
+                poster,
+                videos: Some(vec![Video {
+                    id: file.id,
+                    title: file.title,
+                    streams: Some(vec![stream]),
+                }]),
+                show_as_videos: Some(true),
+            }),
+        };
     }
 
-    let Some(file) = state.scanner.index.get_unmatched(id) else {
+    // Serve meta for matched titles (needed for TMDB-only IDs; harmless for IMDb).
+    let Some(resource_type) = ContentType::from_wire(&content_type) else {
         return MetaResponse { meta: None };
     };
 
-    let stream = stream_for_file(&file.title, &file.file_path, &state.config);
-    let poster = poster_url(&state.config, &file);
+    let Some(entry) = state.scanner.index.get(&resource_type, &id) else {
+        return MetaResponse { meta: None };
+    };
 
-    MetaResponse {
-        meta: Some(Meta {
-            id: file.id.clone(),
-            content_type: "other".to_string(),
-            name: file.title.clone(),
-            poster,
-            videos: Some(vec![Video {
-                id: file.id,
-                title: file.title,
-                streams: Some(vec![stream]),
-            }]),
-            show_as_videos: Some(true),
-        }),
+    match entry {
+        IndexEntry::Movie(file_info) => {
+            let poster = file_info
+                .imdb_id
+                .as_deref()
+                .and_then(|imdb_id| state.scanner.config.poster_url_for(imdb_id))
+                .or(file_info.poster.clone());
+            let stream = stream_for_file(&file_info.title, &file_info.file_path, &state.config);
+            MetaResponse {
+                meta: Some(Meta {
+                    id: file_info.canonical_id(),
+                    content_type: resource_type.as_wire().to_string(),
+                    name: file_info.title.clone(),
+                    poster,
+                    videos: Some(vec![Video {
+                        id: file_info.canonical_id(),
+                        title: file_info.title,
+                        streams: Some(vec![stream]),
+                    }]),
+                    show_as_videos: Some(true),
+                }),
+            }
+        }
+        IndexEntry::Series(mut episodes) => {
+            let Some(first) = episodes.first().cloned() else {
+                return MetaResponse { meta: None };
+            };
+            episodes.sort_by_key(|episode| (episode.parsed.season, episode.parsed.episode));
+
+            let poster = first
+                .imdb_id
+                .as_deref()
+                .and_then(|imdb_id| state.scanner.config.poster_url_for(imdb_id))
+                .or(first.poster.clone());
+            let series_id = first.canonical_id();
+
+            let videos = episodes
+                .into_iter()
+                .filter_map(|episode| {
+                    let season = episode.parsed.season?;
+                    let ep = episode.parsed.episode?;
+                    Some(Video {
+                        id: format!("{}:{}:{}", series_id, season, ep),
+                        title: format!("S{:02}E{:02}", season, ep),
+                        streams: None,
+                    })
+                })
+                .collect();
+
+            MetaResponse {
+                meta: Some(Meta {
+                    id: series_id,
+                    content_type: resource_type.as_wire().to_string(),
+                    name: first.title,
+                    poster,
+                    videos: Some(videos),
+                    show_as_videos: None,
+                }),
+            }
+        }
     }
 }
 
