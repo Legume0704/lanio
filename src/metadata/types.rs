@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
 pub struct MediaMetadata {
-    pub imdb_id: String,
+    pub tmdb_id: u64,
+    pub imdb_id: Option<String>,
     pub title: Option<String>,
     pub year: Option<u16>,
     pub overview: Option<String>,
@@ -28,6 +29,8 @@ pub struct TmdbSearchResult {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TmdbMovieDetails {
+    #[serde(default)]
+    pub id: u64,
     pub imdb_id: Option<String>,
     pub title: Option<String>,
     pub overview: Option<String>,
@@ -39,6 +42,8 @@ pub struct TmdbMovieDetails {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TmdbTvDetails {
+    #[serde(default)]
+    pub id: u64,
     #[serde(alias = "title")]
     pub name: Option<String>,
     pub overview: Option<String>,
@@ -46,9 +51,11 @@ pub struct TmdbTvDetails {
     pub poster_path: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<u32>,
+    #[serde(default)]
+    pub external_ids: Option<TmdbTvExternalIds>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct TmdbTvExternalIds {
     pub imdb_id: Option<String>,
 }
@@ -61,6 +68,8 @@ pub struct TmdbFindResponse {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TmdbFindResult {
+    #[serde(default)]
+    pub id: u64,
     #[serde(alias = "name")]
     pub title: Option<String>,
     pub overview: Option<String>,

@@ -126,13 +126,23 @@ pub fn mock_series(server: &MockServer, query: &str, year: Option<&str>, id: u32
             });
         }
     }
+    // New code path: one TV details call with external_ids.
+    let mut details = search.clone();
+    details["external_ids"] = json!({ "imdb_id": imdb_id });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/tv/{}", id))
+            .query_param("append_to_response", "external_ids");
+        then.status(200).json_body(details.clone());
+    });
+    // Also mock legacy endpoints for compatibility with older call paths.
     server.mock(|when, then| {
         when.method(GET).path(format!("/tv/{}/external_ids", id));
         then.status(200).json_body(json!({ "imdb_id": imdb_id }));
     });
     server.mock(|when, then| {
         when.method(GET).path(format!("/tv/{}", id));
-        then.status(200).json_body(search);
+        then.status(200).json_body(search.clone());
     });
 }
 

@@ -50,12 +50,7 @@ pub struct TmdbRating {
     pub votes: u32,
 }
 
-fn meta_from_file_info(
-    imdb_id: String,
-    content_type: &str,
-    file_info: &FileInfo,
-    poster: Option<String>,
-) -> Meta {
+fn meta_from_file_info(file_info: &FileInfo, poster: Option<String>) -> Meta {
     let release_info = file_info.year.map(|y| format!("{}", y));
     let app_extras = file_info.tmdb_rating.map(|rating| AppExtras {
         ratings: Ratings {
@@ -67,8 +62,8 @@ fn meta_from_file_info(
     });
 
     Meta {
-        id: imdb_id,
-        content_type: content_type.to_string(),
+        id: file_info.canonical_id(),
+        content_type: file_info.content_type.as_wire().to_string(),
         name: file_info.title.clone(),
         poster,
         poster_shape: "poster".to_string(),
@@ -116,13 +111,13 @@ fn catalog_inner(
             .index
             .get_all_movies()
             .into_iter()
-            .map(|(imdb_id, file_info)| {
-                let poster = state
-                    .scanner
-                    .config
-                    .poster_url_for(&imdb_id)
+            .map(|file_info| {
+                let poster = file_info
+                    .imdb_id
+                    .as_deref()
+                    .and_then(|imdb_id| state.scanner.config.poster_url_for(imdb_id))
                     .or(file_info.poster.clone());
-                meta_from_file_info(imdb_id, "movie", &file_info, poster)
+                meta_from_file_info(&file_info, poster)
             })
             .collect(),
         "series" if catalog_id == "lanio-series" => state
@@ -130,13 +125,13 @@ fn catalog_inner(
             .index
             .get_all_series()
             .into_iter()
-            .map(|(imdb_id, file_info)| {
-                let poster = state
-                    .scanner
-                    .config
-                    .poster_url_for(&imdb_id)
+            .map(|file_info| {
+                let poster = file_info
+                    .imdb_id
+                    .as_deref()
+                    .and_then(|imdb_id| state.scanner.config.poster_url_for(imdb_id))
                     .or(file_info.poster.clone());
-                meta_from_file_info(imdb_id, "series", &file_info, poster)
+                meta_from_file_info(&file_info, poster)
             })
             .collect(),
         "other" if catalog_id == UNMATCHED_CATALOG_ID && state.scanner.config.unmatched_catalog => {
@@ -217,22 +212,20 @@ mod tests {
     #[tokio::test]
     async fn catalog_uses_file_info_poster_when_no_poster_url() {
         let state = make_test_state(None);
-        state.scanner.index.insert_movie(
-            "tt1234567".to_string(),
-            FileInfo {
-                imdb_id: "tt1234567".to_string(),
-                title: "Test Movie".to_string(),
-                year: Some(2024),
-                content_type: ContentType::Movie,
-                file_path: PathBuf::from("/media/Test Movie.mp4"),
-                parsed: ParsedMetadata {
-                    season: None,
-                    episode: None,
-                },
-                poster: Some("https://image.tmdb.org/t/p/w500/test.jpg".to_string()),
-                ..Default::default()
+        state.scanner.index.insert_movie(FileInfo {
+            tmdb_id: 100,
+            imdb_id: Some("tt1234567".to_string()),
+            title: "Test Movie".to_string(),
+            year: Some(2024),
+            content_type: ContentType::Movie,
+            file_path: PathBuf::from("/media/Test Movie.mp4"),
+            parsed: ParsedMetadata {
+                season: None,
+                episode: None,
             },
-        );
+            poster: Some("https://image.tmdb.org/t/p/w500/test.jpg".to_string()),
+            ..Default::default()
+        });
 
         let res = catalog_inner("movie".to_string(), "lanio-movies".to_string(), &state);
         assert_eq!(res.metas.len(), 1);
@@ -247,22 +240,20 @@ mod tests {
         let state = make_test_state(Some(
             "https://btttr.cc/poster/imdb/poster-default/{imdb_id}.jpg".to_string(),
         ));
-        state.scanner.index.insert_movie(
-            "tt1234567".to_string(),
-            FileInfo {
-                imdb_id: "tt1234567".to_string(),
-                title: "Test Movie".to_string(),
-                year: Some(2024),
-                content_type: ContentType::Movie,
-                file_path: PathBuf::from("/media/Test Movie.mp4"),
-                parsed: ParsedMetadata {
-                    season: None,
-                    episode: None,
-                },
-                poster: Some("https://image.tmdb.org/t/p/w500/test.jpg".to_string()),
-                ..Default::default()
+        state.scanner.index.insert_movie(FileInfo {
+            tmdb_id: 100,
+            imdb_id: Some("tt1234567".to_string()),
+            title: "Test Movie".to_string(),
+            year: Some(2024),
+            content_type: ContentType::Movie,
+            file_path: PathBuf::from("/media/Test Movie.mp4"),
+            parsed: ParsedMetadata {
+                season: None,
+                episode: None,
             },
-        );
+            poster: Some("https://image.tmdb.org/t/p/w500/test.jpg".to_string()),
+            ..Default::default()
+        });
 
         let res = catalog_inner("movie".to_string(), "lanio-movies".to_string(), &state);
         assert_eq!(res.metas.len(), 1);
@@ -277,22 +268,20 @@ mod tests {
         let state = make_test_state(Some(
             "https://btttr.cc/poster/imdb/poster-default/{imdb_id}.jpg".to_string(),
         ));
-        state.scanner.index.insert_episode(
-            "tt7654321".to_string(),
-            FileInfo {
-                imdb_id: "tt7654321".to_string(),
-                title: "Test Series".to_string(),
-                year: Some(2024),
-                content_type: ContentType::Series,
-                file_path: PathBuf::from("/media/Test Series S01E01.mp4"),
-                parsed: ParsedMetadata {
-                    season: Some(1),
-                    episode: Some(1),
-                },
-                poster: None,
-                ..Default::default()
+        state.scanner.index.insert_episode(FileInfo {
+            tmdb_id: 200,
+            imdb_id: Some("tt7654321".to_string()),
+            title: "Test Series".to_string(),
+            year: Some(2024),
+            content_type: ContentType::Series,
+            file_path: PathBuf::from("/media/Test Series S01E01.mp4"),
+            parsed: ParsedMetadata {
+                season: Some(1),
+                episode: Some(1),
             },
-        );
+            poster: None,
+            ..Default::default()
+        });
 
         let res = catalog_inner("series".to_string(), "lanio-series".to_string(), &state);
         assert_eq!(res.metas.len(), 1);
@@ -305,24 +294,22 @@ mod tests {
     #[tokio::test]
     async fn catalog_includes_tmdb_metadata_fields() {
         let state = make_test_state(None);
-        state.scanner.index.insert_movie(
-            "tt1234567".to_string(),
-            FileInfo {
-                imdb_id: "tt1234567".to_string(),
-                title: "Inception".to_string(),
-                year: Some(2010),
-                content_type: ContentType::Movie,
-                file_path: PathBuf::from("/media/Inception.mkv"),
-                parsed: ParsedMetadata {
-                    season: None,
-                    episode: None,
-                },
-                poster: None,
-                description: Some("A thief who steals corporate secrets.".to_string()),
-                tmdb_rating: Some(8.37),
-                tmdb_votes: Some(30000),
+        state.scanner.index.insert_movie(FileInfo {
+            tmdb_id: 100,
+            imdb_id: Some("tt1234567".to_string()),
+            title: "Inception".to_string(),
+            year: Some(2010),
+            content_type: ContentType::Movie,
+            file_path: PathBuf::from("/media/Inception.mkv"),
+            parsed: ParsedMetadata {
+                season: None,
+                episode: None,
             },
-        );
+            poster: None,
+            description: Some("A thief who steals corporate secrets.".to_string()),
+            tmdb_rating: Some(8.37),
+            tmdb_votes: Some(30000),
+        });
 
         let res = catalog_inner("movie".to_string(), "lanio-movies".to_string(), &state);
         let meta = &res.metas[0];
@@ -339,21 +326,19 @@ mod tests {
     #[tokio::test]
     async fn catalog_omits_missing_metadata_fields() {
         let state = make_test_state(None);
-        state.scanner.index.insert_movie(
-            "tt1234567".to_string(),
-            FileInfo {
-                imdb_id: "tt1234567".to_string(),
-                title: "Mystery Movie".to_string(),
-                year: None,
-                content_type: ContentType::Movie,
-                file_path: PathBuf::from("/media/Mystery Movie.mkv"),
-                parsed: ParsedMetadata {
-                    season: None,
-                    episode: None,
-                },
-                ..Default::default()
+        state.scanner.index.insert_movie(FileInfo {
+            tmdb_id: 100,
+            imdb_id: Some("tt1234567".to_string()),
+            title: "Mystery Movie".to_string(),
+            year: None,
+            content_type: ContentType::Movie,
+            file_path: PathBuf::from("/media/Mystery Movie.mkv"),
+            parsed: ParsedMetadata {
+                season: None,
+                episode: None,
             },
-        );
+            ..Default::default()
+        });
 
         let res = catalog_inner("movie".to_string(), "lanio-movies".to_string(), &state);
         let json = serde_json::to_value(&res.metas[0]).unwrap();

@@ -4,9 +4,9 @@ An add-on for Stremio (or Stremio-like apps like Nuvio) that serves your local m
 
 Built with Rust to be hyper efficient with a low footprint on your server!
 
-## Is this project abandoned?
+## Project State
 
-No, but I consider this project feature-complete. If you have any bugs or feature requests, please submit an issue! Or feel free to fork! This project will always remain free and open sourced.
+I consider this project feature-complete. If you have any bugs or feature requests, please submit an issue and I'd be happy to work on them! Or feel free to fork! This project will always remain free and open sourced under the MIT License.
 
 In video streaming apps, features such as [Jellyfin server support](https://nuviosync.com/blog/jellyfin-nuvio-setup) have arguably made this project obsolete. However, this is much more lightweight than a Jellyfin server, so it still serves a purpose in that regard, and I will continue maintaining it.
 

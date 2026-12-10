@@ -40,11 +40,9 @@ pub struct Catalog {
 
 fn manifest_data(config: &Config) -> Manifest {
     let mut types = vec!["movie".to_string(), "series".to_string()];
-    let mut id_prefixes = vec!["tt".to_string()];
-    let mut resources = vec![
-        Resource::Name("catalog".to_string()),
-        Resource::Name("stream".to_string()),
-    ];
+    // Accept IMDb and TMDB-prefixed IDs (`tmdb:<id>`).
+    let mut id_prefixes = vec!["tt".to_string(), "tmdb:".to_string()];
+    let mut meta_types = vec!["movie".to_string(), "series".to_string()];
     let mut catalogs = vec![
         Catalog {
             id: "lanio-movies".to_string(),
@@ -61,14 +59,7 @@ fn manifest_data(config: &Config) -> Manifest {
     if config.unmatched_catalog {
         types.push("other".to_string());
         id_prefixes.push(UNMATCHED_ID_PREFIX.to_string());
-
-        // Only unmatched entries need meta; scoping it keeps the add-on from
-        // being asked about every IMDb title Stremio opens.
-        resources.push(Resource::Detailed {
-            name: "meta".to_string(),
-            types: vec!["other".to_string()],
-            id_prefixes: Some(vec![UNMATCHED_ID_PREFIX.to_string()]),
-        });
+        meta_types.push("other".to_string());
 
         catalogs.push(Catalog {
             id: UNMATCHED_CATALOG_ID.to_string(),
@@ -76,6 +67,18 @@ fn manifest_data(config: &Config) -> Manifest {
             r#type: "other".to_string(),
         });
     }
+
+    // No idPrefixes: clients treat meta as a fallback and do not surface
+    // "not found" errors for titles outside the local library.
+    let resources = vec![
+        Resource::Name("catalog".to_string()),
+        Resource::Name("stream".to_string()),
+        Resource::Detailed {
+            name: "meta".to_string(),
+            types: meta_types,
+            id_prefixes: None,
+        },
+    ];
 
     Manifest {
         id: "lanio.local.com".to_string(),
@@ -116,16 +119,22 @@ mod tests {
     }
 
     #[test]
-    fn manifest_omits_unmatched_catalog_by_default() {
+    fn manifest_advertises_tmdb_prefix_by_default() {
         let manifest = manifest_data(&config(false));
 
         assert_eq!(manifest.types, vec!["movie", "series"]);
-        assert_eq!(manifest.id_prefixes, vec!["tt"]);
+        assert_eq!(manifest.id_prefixes, vec!["tt", "tmdb:"]);
         assert_eq!(manifest.catalogs.len(), 2);
 
         let json = serde_json::to_value(&manifest).unwrap();
         assert_eq!(json["resources"][0], "catalog");
         assert_eq!(json["resources"][1], "stream");
+        let meta = json["resources"][2].clone();
+        assert_eq!(meta["name"], "meta");
+        assert!(
+            meta.get("idPrefixes").is_none(),
+            "meta must stay a fallback so clients do not report not-found errors"
+        );
     }
 
     #[test]
@@ -133,7 +142,10 @@ mod tests {
         let manifest = manifest_data(&config(true));
 
         assert_eq!(manifest.types, vec!["movie", "series", "other"]);
-        assert_eq!(manifest.id_prefixes, vec!["tt", UNMATCHED_ID_PREFIX]);
+        assert_eq!(
+            manifest.id_prefixes,
+            vec!["tt", "tmdb:", UNMATCHED_ID_PREFIX]
+        );
         assert_eq!(manifest.catalogs.len(), 3);
         assert_eq!(manifest.catalogs[2].id, UNMATCHED_CATALOG_ID);
         assert_eq!(manifest.catalogs[2].r#type, "other");
@@ -150,7 +162,9 @@ mod tests {
             .iter()
             .find(|resource| resource["name"] == "meta")
             .expect("the unmatched catalog needs a meta resource for its detail page");
-        assert_eq!(meta["types"][0], "other");
-        assert_eq!(meta["idPrefixes"][0], UNMATCHED_ID_PREFIX);
+        assert_eq!(meta["types"][0], "movie");
+        assert_eq!(meta["types"][1], "series");
+        assert_eq!(meta["types"][2], "other");
+        assert!(meta.get("idPrefixes").is_none());
     }
 }
