@@ -24,7 +24,7 @@ regex = "1.10"
 lazy_static = "1.4"
 
 # File Operations
-walkdir = "2.4"
+walkdir = "3.1"
 mime_guess = "2.0"
 notify = "9.0"
 
